@@ -69,7 +69,10 @@ footer input[type=number]{width:90px;padding:8px;border-radius:10px;border:0;fon
 <footer>
 <button id="btnPlay" class="gold">▶ 開始</button>
 <button id="btnRestart">⟲ 從頭</button>
-<button id="btnAlign" title="音樂第 1 小節開始的那一刻按下">對齊第 1 小節</button>
+<button id="btnAuto" class="gold" title="自動偵測音樂的第一個聲音來對齊">🎤 自動對齊第一個音</button>
+<button id="btnAlign" title="音樂第 1 小節開始的那一刻按下">手動對齊</button>
+<button id="nudgeL" title="地圖往前提早 0.2 秒">地圖提早</button>
+<button id="nudgeR" title="地圖往後延後 0.2 秒">地圖延後</button>
 <button id="btnTap" title="跟著音樂的拍子連續點 4 下以上">點拍測速</button>
 <label>速度（每分鐘拍數）<input id="bpm" type="number" min="30" max="160" step="1" value="72"></label>
 <label>高低放大<input id="zoom" type="range" min="100" max="250" value="180"></label>
@@ -98,7 +101,7 @@ footer input[type=number]{width:90px;padding:8px;border-radius:10px;border:0;fon
 <p>在別的視窗或手機播放音樂。音樂第 1 小節開始的那一刻，按這裡的「開始」，地圖就會照設定的速度往前走。</p>
 </div>
 <h3>2. 對時</h3>
-<p>• <b>起點秒數</b>：音樂裡第 1 小節從第幾秒開始。播放時按下方「對齊第 1 小節」也可以自動填。</p>
+<p>• <b>起點秒數</b>：音樂裡第 1 小節從第幾秒開始。最簡單的方法是按下方「🎤 自動對齊第一個音」：用音檔時會直接分析檔案；用 YouTube 或別的視窗時，會用麥克風聽喇叭，聽到第一個聲音就自動開始。</p>
 <div class="row"><label style="flex:1">起點秒數 <input id="offset" type="number" step="0.1" value="0"></label></div>
 <p>• <b>速度</b>：每分鐘幾拍（四分音符）。不知道的話，播放時按「點拍測速」跟著拍子點 4 下以上。</p>
 <h3>3. 演奏順序（小節）</h3>
@@ -169,7 +172,7 @@ function loadYT(){
   else{window.onYouTubeIframeAPIReady=make;const s=document.createElement('script');s.src='https://www.youtube.com/iframe_api';s.onerror=()=>say('連不上 YouTube。請改用「電腦裡的音檔」。');document.head.appendChild(s)}
 }
 $('ytLoad').onclick=loadYT;
-$('audioFile').onchange=e=>{const f=e.target.files[0];if(f){audio.src=URL.createObjectURL(f);say('音檔已載入，按「開始」播放',1500)}};
+$('audioFile').onchange=e=>{const f=e.target.files[0];if(f){audio.src=URL.createObjectURL(f);findOnset(f)}};
 
 function setSrc(k){document.querySelector('.tabs button[data-src="'+k+'"]').click()}
 function ytFail(id){
@@ -212,6 +215,61 @@ $('btnSet').onclick=()=>$('panel').classList.add('on');
 $('close').onclick=()=>{$('panel').classList.remove('on');buildSeq($('order').value)};
 $('btnFull').onclick=()=>{const d=document.documentElement;(document.fullscreenElement?document.exitFullscreen():d.requestFullscreen?.())?.catch?.(()=>{})};
 addEventListener('keydown',e=>{if(e.target.tagName==='INPUT')return;if(e.code==='Space'){e.preventDefault();playing()?pause():play()}});
+
+
+// ---------- 自動對齊第一個音 ----------
+function setOffset(v){$('offset').value=Math.max(0,v).toFixed(2);store.set('offset',$('offset').value)}
+$('nudgeL').onclick=()=>{setOffset(+$('offset').value-0.2);say('地圖提早 0.2 秒',700)};
+$('nudgeR').onclick=()=>{setOffset(+$('offset').value+0.2);say('地圖延後 0.2 秒',700)};
+// 音檔：直接分析檔案，找出第一個明顯的聲音
+async function findOnset(f){
+  say('正在找音檔裡的第一個聲音…');
+  try{
+    const ac=new (window.AudioContext||window.webkitAudioContext)();
+    const buf=await ac.decodeAudioData(await f.arrayBuffer());
+    const d=buf.getChannelData(0),sr=buf.sampleRate,win=Math.floor(sr*0.02);
+    let peak=0;const rms=[];
+    for(let i=0;i+win<d.length;i+=win){let s2=0;for(let j=i;j<i+win;j+=4)s2+=d[j]*d[j];const r=Math.sqrt(s2/(win/4));rms.push(r);if(r>peak)peak=r}
+    const th=Math.max(0.01,peak*0.08);
+    let k=rms.findIndex((r,i)=>r>th&&(rms[i+1]||0)>th&&(rms[i+2]||0)>th);
+    if(k<0)k=0;
+    setOffset(k*0.02);ac.close();
+    say('找到了！第一個聲音在 '+(k*0.02).toFixed(2)+' 秒。<br>地圖會從這裡開始。按「開始」播放。<br>如果還有一點差，用「地圖提早／延後」微調。',4000);
+  }catch(e){say('這個音檔沒辦法分析，請用「手動對齊」',3000)}
+}
+// YouTube／別的視窗：用麥克風聽喇叭的聲音
+let listening=false;
+$('btnAuto').onclick=async()=>{
+  if(src==='file'){const f=$('audioFile').files[0];if(f)findOnset(f);else say('請先在設定裡選音檔',2000);return}
+  if(listening)return;
+  let st;
+  try{st=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}})}
+  catch(e){say('無法使用麥克風，請允許瀏覽器使用麥克風，或改用「手動對齊」',3000);return}
+  listening=true;
+  const ac=new (window.AudioContext||window.webkitAudioContext)();
+  const an=ac.createAnalyser();an.fftSize=1024;ac.createMediaStreamSource(st).connect(an);
+  const buf=new Float32Array(an.fftSize);
+  const level=()=>{an.getFloatTimeDomainData(buf);let s2=0;for(const v of buf)s2+=v*v;return Math.sqrt(s2/buf.length)};
+  say('🎤 先安靜 1 秒，正在聽教室的背景聲音…');
+  let base=0,n=0;const t0=performance.now();
+  await new Promise(r=>{(function m(){base+=level();n++;performance.now()-t0<1000?requestAnimationFrame(m):r()})()});
+  base/=n;const th=Math.max(base*4,0.02);
+  if(src==='yt'&&yt&&ytReady){yt.seekTo(0,true);yt.pauseVideo()}
+  else{extRunning=false;extPausedAt=0}
+  say(src==='yt'&&yt?'🎤 準備好了！請按影片的播放鍵，<br>聽到第一個聲音時地圖會自動開始。<br>（請大家保持安靜）':'🎤 準備好了！請到另一個分頁播放音樂，<br>聽到第一個聲音時地圖會自動開始。<br>（請大家保持安靜）');
+  let hits=0;const tStart=performance.now();
+  (function watch(){
+    if(performance.now()-tStart>60000){stop();say('一分鐘內沒有聽到聲音，請把喇叭開大聲一點再試一次',3000);return}
+    const lv=level();hits=lv>th?hits+1:0;
+    if(hits>=3){
+      const lag=3/60;
+      if(src==='yt'&&yt&&ytReady){setOffset(yt.getCurrentTime()-lag)}
+      else{setOffset(0);extStart=performance.now()-lag*1000;extRunning=true;$('msg').style.display='none'}
+      hitF=0;allF=0;trails=[[],[],[],[]];
+      stop();say('對齊完成！地圖開始了',1200);return}
+    requestAnimationFrame(watch)})();
+  function stop(){listening=false;st.getTracks().forEach(t=>t.stop());ac.close()}
+};
 
 let msgT=0;
 function say(h,ms){const m=$('msg');m.innerHTML=h;m.style.display='block';clearTimeout(msgT);if(ms)msgT=setTimeout(()=>m.style.display='none',ms)}

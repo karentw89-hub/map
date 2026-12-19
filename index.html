@@ -105,8 +105,8 @@ footer input[type=number]{width:90px;padding:8px;border-radius:10px;border:0;fon
 <div class="row"><label style="flex:1">起點秒數 <input id="offset" type="number" step="0.1" value="0"></label></div>
 <p>• <b>速度</b>：每分鐘幾拍（四分音符）。不知道的話，播放時按「點拍測速」跟著拍子點 4 下以上。</p>
 <h3>3. 演奏順序（小節）</h3>
-<p>預設照課本譜面 1 到 23 小節走一遍。如果錄音有反覆，可以改成像「1-2,1-2,3-10,1-2,11-23」這樣。</p>
-<div class="row"><input id="order" type="text" value="1-23"></div>
+<p>預設已照課本第 140–141 頁的反覆記號排好：1–2 反覆、3–10（第一結尾）→ 回到 3、接第二結尾 11–14、15–16 反覆、17–19 反覆、20–23。如果你的錄音版本不一樣，可以在這裡改。</p>
+<div class="row"><input id="order" type="text" value="1-2,1-2,3-10,3-6,11-14,15-16,15-16,17-19,17-19,20-23"></div>
 <div class="row" style="justify-content:flex-end;margin-top:18px"><button id="close" class="gold">完成</button></div>
 </div></div>
 
@@ -152,6 +152,7 @@ const ro=new ResizeObserver(resize);ro.observe(cv);
 // ---------- 設定（記在這台電腦） ----------
 const store={get(k,d){try{const v=localStorage.getItem('aq_'+k);return v==null?d:v}catch(e){return d}},set(k,v){try{localStorage.setItem('aq_'+k,v)}catch(e){}}};
 ['bpm','offset','order','ytUrl','tol','zoom'].forEach(id=>{const v=store.get(id,null);if(v!=null)$(id).value=v;$(id).addEventListener('change',()=>{store.set(id,$(id).value);if(id==='order')buildSeq($('order').value)})});
+if($('order').value.trim()==='1-23'){$('order').value='1-2,1-2,3-10,3-6,11-14,15-16,15-16,17-19,17-19,20-23';store.set('order','1-2,1-2,3-10,3-6,11-14,15-16,15-16,17-19,17-19,20-23')}
 buildSeq($('order').value);
 
 // ---------- 音樂來源 ----------
@@ -352,7 +353,7 @@ function draw(){
   cx.textAlign='left';
   seq.forEach((bar,i)=>{const x=X(i*4);if(x<-200||x>W+50)return;
     cx.strokeStyle='rgba(207,234,243,.25)';cx.setLineDash([6,8]);cx.beginPath();cx.moveTo(x,top-40);cx.lineTo(x,bot+20);cx.stroke();cx.setLineDash([]);
-    cx.fillStyle=i===Math.floor(beat/4)?'#f4b942':'rgba(207,234,243,.7)';cx.font='700 22px Noto Sans TC';cx.fillText(bar,x+6,top-48)});
+    cx.fillStyle=i===Math.floor(beat/4)?'#f4b942':'rgba(207,234,243,.7)';cx.font='700 22px Noto Sans TC';const rep=seq.slice(0,i).filter(v=>v===bar).length;cx.fillText(bar+(rep?'（第'+(rep+1)+'次）':''),x+6,top-48)});
   // 旋律線
   cx.strokeStyle='rgba(143,214,255,.55)';cx.lineWidth=4;cx.beginPath();let first=true;
   for(let b=Math.max(0,beat-ph/ppb);b<=Math.min(total,beat+(W-ph)/ppb);b+=.05){const n=targetAt(b);if(n==null)continue;const x=X(b),y=Y(n);first?cx.moveTo(x,y):cx.lineTo(x,y);first=false}

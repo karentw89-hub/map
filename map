@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>水族館體感地圖</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700;900&display=swap">
+<style>
+:root{--deep:#06263d;--sea:#0b3c5d;--teal:#1c7293;--ice:#cfeaf3;--gold:#f4b942;--ink:#eef7fa}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--deep);color:var(--ink);font:18px/1.5 'Noto Sans TC',system-ui,sans-serif;overflow:hidden}
+button,input,select{font:inherit}
+button{cursor:pointer;border:0;border-radius:12px;padding:10px 18px;background:var(--teal);color:#fff;font-weight:700;min-height:44px}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+button.gold{background:var(--gold);color:var(--deep)}
+button.ghost{background:transparent;border:2px solid var(--ice);color:var(--ice)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+#app{display:grid;grid-template-rows:auto 1fr auto;height:100vh}
+header{display:flex;align-items:center;gap:16px;padding:14px 24px;background:var(--sea);flex-wrap:wrap}
+header h1{font-size:28px;margin:0;font-weight:900;flex:1}
+#stage{position:relative;overflow:hidden}
+#map{position:absolute;inset:0;width:100%;height:100%;display:block}
+#cam{position:absolute;right:20px;top:18px;width:260px;display:none;aspect-ratio:4/3;border-radius:16px;border:3px solid var(--ice);background:#000;transform:scaleX(-1)}
+#yt{position:absolute;left:20px;bottom:20px;width:280px;aspect-ratio:16/9;border-radius:12px;overflow:hidden;background:#000;display:none}
+#yt iframe{width:100%;height:100%}
+#hud{position:absolute;left:24px;top:18px;display:flex;gap:28px;align-items:flex-end;pointer-events:none}
+.stat b{display:block;font-size:56px;line-height:1;font-weight:900;color:var(--gold)}
+.stat span{font-size:18px;color:var(--ice)}
+#msg{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);text-align:center;font-size:30px;font-weight:700;background:rgba(6,38,61,.85);padding:28px 40px;border-radius:20px;max-width:80%}
+footer{display:flex;gap:12px;align-items:center;padding:12px 24px;background:var(--sea);flex-wrap:wrap}
+footer label{display:flex;align-items:center;gap:8px;font-size:16px;color:var(--ice)}
+footer input[type=number]{width:90px;padding:8px;border-radius:10px;border:0;font-size:16px}
+#panel{position:fixed;inset:0;background:rgba(3,20,33,.8);display:none;align-items:center;justify-content:center;z-index:9}
+#panel.on{display:flex}
+#box{background:var(--sea);border-radius:20px;padding:28px 32px;width:min(760px,94vw);max-height:92vh;overflow:auto}
+#box h2{margin:0 0 12px;font-size:28px}
+#box h3{margin:20px 0 8px;font-size:20px;color:var(--gold)}
+#box p{margin:6px 0;color:var(--ice);font-size:16px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:8px 0}
+.row input[type=text],.row input[type=number]{flex:1;padding:10px 12px;border-radius:10px;border:0;font-size:16px;min-width:120px}
+.tabs button{background:transparent;border:2px solid var(--ice);color:var(--ice)}
+.tabs button.on{background:var(--ice);color:var(--deep)}
+.src{display:none}.src.on{display:block}
+</style>
+<div id="app">
+<header>
+<h1>水族館體感地圖</h1>
+<button id="btnCam" class="ghost">開啟鏡頭</button>
+<button id="btnSet" class="ghost">音樂與對時設定</button>
+<button id="btnFull" class="ghost">全螢幕</button>
+</header>
+<div id="stage">
+<canvas id="map"></canvas>
+<div id="hud">
+<div class="stat"><b id="sBar">–</b><span>小節</span></div>
+<div class="stat"><b id="sHit">0%</b><span>跟上率</span></div>
+<div class="stat"><b id="sHands">0</b><span>偵測到的手</span></div>
+</div>
+<div id="yt"><div id="ytPlayer"></div></div>
+<video id="video" playsinline muted style="display:none"></video>
+<canvas id="cam" width="320" height="240"></canvas>
+<div id="msg">先按「開啟鏡頭」，再到「音樂與對時設定」選音樂，<br>然後按下方的「開始」。手舉高＝高音，手放低＝低音！</div>
+</div>
+<footer>
+<button id="btnPlay" class="gold">▶ 開始</button>
+<button id="btnRestart">⟲ 從頭</button>
+<button id="btnAlign" title="音樂第 1 小節開始的那一刻按下">對齊第 1 小節</button>
+<button id="btnTap" title="跟著音樂的拍子連續點 4 下以上">點拍測速</button>
+<label>速度（每分鐘拍數）<input id="bpm" type="number" min="30" max="160" step="1" value="72"></label>
+<label>高低放大<input id="zoom" type="range" min="100" max="250" value="180"></label>
+<label>容許範圍<input id="tol" type="range" min="5" max="25" value="11"></label>
+</footer>
+</div>
+
+<div id="panel"><div id="box">
+<h2>音樂與對時設定</h2>
+<h3>1. 選擇音樂來源</h3>
+<div class="row tabs">
+<button data-src="yt" class="on">YouTube 影片</button>
+<button data-src="file">電腦裡的音檔</button>
+<button data-src="ext">在別的視窗播放</button>
+</div>
+<div class="src on" id="src-yt">
+<div class="row"><input id="ytUrl" type="text" value="https://youtu.be/t71bzSF3r_0"><button id="ytLoad">載入</button></div>
+<p>直接用瀏覽器打開這個檔案時，YouTube 會擋掉（錯誤 153），只有把網頁放到網站上才能內嵌播放。這時請按「在新分頁開啟」，用「在別的視窗播放」模式。</p>
+</div>
+<div class="src" id="src-file">
+<div class="row"><input id="audioFile" type="file" accept="audio/*,video/mp4"></div>
+<p>選一個 mp3 / m4a / mp4 檔，地圖會跟著音檔的時間走，最準。</p>
+<audio id="audio" controls style="width:100%"></audio>
+</div>
+<div class="src" id="src-ext">
+<p>在別的視窗或手機播放音樂。音樂第 1 小節開始的那一刻，按這裡的「開始」，地圖就會照設定的速度往前走。</p>
+</div>
+<h3>2. 對時</h3>
+<p>• <b>起點秒數</b>：音樂裡第 1 小節從第幾秒開始。播放時按下方「對齊第 1 小節」也可以自動填。</p>
+<div class="row"><label style="flex:1">起點秒數 <input id="offset" type="number" step="0.1" value="0"></label></div>
+<p>• <b>速度</b>：每分鐘幾拍（四分音符）。不知道的話，播放時按「點拍測速」跟著拍子點 4 下以上。</p>
+<h3>3. 演奏順序（小節）</h3>
+<p>預設照課本譜面 1 到 23 小節走一遍。如果錄音有反覆，可以改成像「1-2,1-2,3-10,1-2,11-23」這樣。</p>
+<div class="row"><input id="order" type="text" value="1-23"></div>
+<div class="row" style="justify-content:flex-end;margin-top:18px"><button id="close" class="gold">完成</button></div>
+</div></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js" crossorigin="anonymous"></script>
+<script>
+{
+// ---------- 樂譜資料：依課本第 140–141 頁〈水族館〉音樂地圖 ----------
+// 每個音：[拍位置, MIDI 音高, 種類 f=魚 b=泡泡 t=長音魚+泡泡串, 大小]
+const F=(...n)=>n.map((m,i)=>m?[i,m,'f',1]:null).filter(Boolean);
+const B=(...n)=>n.map((m,i)=>m?[i,m,'b',1]:null).filter(Boolean);
+const M={1:F(76,75,76,74),2:[[0,76,'f',1],[1,81,'f',1.8]],3:F(76,75,76,77),4:F(74,73,74,76),5:F(72,71,72,74),6:[[0,72,'f',.6]],
+7:B(0,88,81,86),8:B(79,84,77,82),9:B(78,83,76,81),10:B(74,79,73,74),11:B(0,90,84,88),12:B(82,87,80,85),13:B(78,83,76,81),14:B(74,79,72,73),
+15:F(69,68,69,71),16:[[0,72,'f',1],[1,76,'f',1.7]],17:[[0,72,'t',1.5],[3,76,'f',1]],18:[[0,72,'t',1.5],[3,76,'f',1]],
+19:F(69,62,64,0),20:F(85,86,81,77),21:F(71,74,69,65),
+22:Array.from({length:16},(_,i)=>[i*.25,[73,74,72,74][i%4],'f',.6]),
+23:[57,61,64,69,73,76,81,85,90,76,81,85,88,93].map((m,i)=>[i*4/14,m,'f',.6])};
+const LO=60,HI=92;
+const norm=m=>{const z=+(document.getElementById('zoom')?.value||180)/100;const n=(m-LO)/(HI-LO);return Math.max(0,Math.min(1,.5+(n-.5)*z))};
+
+let seq=[],notes=[],total=0;
+function buildSeq(txt){
+  const out=[];
+  for(const part of txt.split(/[,，\s]+/)){
+    const m=part.match(/^(\d+)(?:[-~–](\d+))?$/);if(!m)continue;
+    const a=+m[1],b=+(m[2]||m[1]);
+    for(let k=a;a<=b?k<=b:k>=b;k+=a<=b?1:-1)if(M[k])out.push(k);
+  }
+  seq=out.length?out:Array.from({length:23},(_,i)=>i+1);
+  notes=[];
+  seq.forEach((bar,i)=>M[bar].forEach(([b,m,k,s])=>notes.push({beat:i*4+b,m,k,s,bar,idx:i})));
+  total=seq.length*4;
+}
+
+// ---------- 介面元素 ----------
+const $=id=>document.getElementById(id);
+const cv=$('map'),cx=cv.getContext('2d');
+const camCv=$('cam'),camCx=camCv.getContext('2d');
+const video=$('video'),audio=$('audio');
+let W=0,H=0,DPR=1;
+function resize(){DPR=devicePixelRatio||1;W=cv.clientWidth;H=cv.clientHeight;cv.width=W*DPR;cv.height=H*DPR;cx.setTransform(DPR,0,0,DPR,0,0)}
+const ro=new ResizeObserver(resize);ro.observe(cv);
+
+// ---------- 設定（記在這台電腦） ----------
+const store={get(k,d){try{const v=localStorage.getItem('aq_'+k);return v==null?d:v}catch(e){return d}},set(k,v){try{localStorage.setItem('aq_'+k,v)}catch(e){}}};
+['bpm','offset','order','ytUrl','tol','zoom'].forEach(id=>{const v=store.get(id,null);if(v!=null)$(id).value=v;$(id).addEventListener('change',()=>{store.set(id,$(id).value);if(id==='order')buildSeq($('order').value)})});
+buildSeq($('order').value);
+
+// ---------- 音樂來源 ----------
+let src='yt',yt=null,ytReady=false,extStart=0,extRunning=false,extPausedAt=0;
+document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{
+  src=b.dataset.src;document.querySelectorAll('.tabs button').forEach(x=>x.classList.toggle('on',x===b));
+  document.querySelectorAll('.src').forEach(x=>x.classList.toggle('on',x.id==='src-'+src));
+  $('yt').style.display=src==='yt'&&yt?'block':'none';
+});
+function ytId(u){const m=u.match(/(?:youtu\.be\/|v=|embed\/|shorts\/)([\w-]{11})/);return m?m[1]:(/^[\w-]{11}$/.test(u)?u:null)}
+function loadYT(){
+  const id=ytId($('ytUrl').value.trim());if(!id){say('看不懂這個 YouTube 網址');return}
+  store.set('ytUrl',$('ytUrl').value);
+  const make=()=>{ if(yt){yt.loadVideoById(id);yt.pauseVideo();return}
+    yt=new YT.Player('ytPlayer',{videoId:id,playerVars:{playsinline:1,rel:0},events:{onReady:()=>{ytReady=true},onError:()=>ytFail(id)}});
+    $('yt').style.display='block';};
+  if(window.YT&&YT.Player)make();
+  else{window.onYouTubeIframeAPIReady=make;const s=document.createElement('script');s.src='https://www.youtube.com/iframe_api';s.onerror=()=>say('連不上 YouTube。請改用「電腦裡的音檔」。');document.head.appendChild(s)}
+}
+$('ytLoad').onclick=loadYT;
+$('audioFile').onchange=e=>{const f=e.target.files[0];if(f){audio.src=URL.createObjectURL(f);say('音檔已載入，按「開始」播放',1500)}};
+
+function setSrc(k){document.querySelector('.tabs button[data-src="'+k+'"]').click()}
+function ytFail(id){
+  $('yt').style.display='none';yt&&yt.destroy&&yt.destroy();yt=null;ytReady=false;setSrc('ext');$('panel').classList.remove('on');
+  say('YouTube 不讓直接打開的檔案播放影片（錯誤 153）。<br>已自動切換成「在別的視窗播放」：<br>① 按這裡 <a style="color:#f4b942" target="_blank" rel="noopener" href="https://www.youtube.com/watch?v='+id+'">在新分頁開啟 YouTube</a><br>② 音樂第 1 小節開始的那一刻，回到這裡按空白鍵或「開始」');
+}
+function now(){
+  if(src==='yt')return yt&&ytReady?yt.getCurrentTime():0;
+  if(src==='file')return audio.currentTime||0;
+  return extRunning?(performance.now()-extStart)/1000:extPausedAt;
+}
+function playing(){
+  if(src==='yt')return !!(yt&&ytReady&&yt.getPlayerState&&yt.getPlayerState()===1);
+  if(src==='file')return !audio.paused;
+  return extRunning;
+}
+function play(){
+  $('msg').style.display='none';
+  if(src==='yt'){if(!yt){loadYT();say('影片載入中，請再按一次「開始」',2000);return}yt.playVideo()}
+  else if(src==='file'){if(!audio.src){say('請先在設定裡選一個音檔');return}audio.play().catch(()=>{})}
+  else{extStart=performance.now()-extPausedAt*1000;extRunning=true}
+}
+function pause(){
+  if(src==='yt'&&yt)yt.pauseVideo();else if(src==='file')audio.pause();else{extPausedAt=now();extRunning=false}
+}
+function restart(){
+  hitF=0;allF=0;trails=[[],[],[],[]];
+  if(src==='yt'&&yt)yt.seekTo(Math.max(0,+$('offset').value-1),true);
+  else if(src==='file')audio.currentTime=Math.max(0,+$('offset').value-1);
+  else{extPausedAt=0;extStart=performance.now()}
+}
+$('btnPlay').onclick=()=>playing()?pause():play();
+$('btnRestart').onclick=restart;
+$('btnAlign').onclick=()=>{$('offset').value=now().toFixed(2);store.set('offset',$('offset').value);say('已對齊：第 1 小節從 '+$('offset').value+' 秒開始',1500)};
+let taps=[];
+$('btnTap').onclick=()=>{const t=performance.now();taps=taps.filter(x=>t-x<3000);taps.push(t);
+  if(taps.length>=4){const d=(taps[taps.length-1]-taps[0])/(taps.length-1);const b=Math.round(60000/d);if(b>=30&&b<=160){$('bpm').value=b;store.set('bpm',b);say('速度：每分鐘 '+b+' 拍',1000)}}
+  else say('再點 '+(4-taps.length)+' 下',600)};
+$('btnSet').onclick=()=>$('panel').classList.add('on');
+$('close').onclick=()=>{$('panel').classList.remove('on');buildSeq($('order').value)};
+$('btnFull').onclick=()=>{const d=document.documentElement;(document.fullscreenElement?document.exitFullscreen():d.requestFullscreen?.())?.catch?.(()=>{})};
+addEventListener('keydown',e=>{if(e.target.tagName==='INPUT')return;if(e.code==='Space'){e.preventDefault();playing()?pause():play()}});
+
+let msgT=0;
+function say(h,ms){const m=$('msg');m.innerHTML=h;m.style.display='block';clearTimeout(msgT);if(ms)msgT=setTimeout(()=>m.style.display='none',ms)}
+
+// ---------- 鏡頭與手部偵測 ----------
+const COLORS=['#f4b942','#ff7a8a','#7ee0a1','#b89cff'];
+let handsY=[],prevY=[],handsN=0,trails=[[],[],[],[]];
+let detector=null,camOn=false,busy=false;
+$('btnCam').onclick=async()=>{
+  if(camOn)return;
+  if(!window.Hands){say('手部偵測程式載入失敗，請確認有連上網路再重新整理');return}
+  try{
+    const st=await navigator.mediaDevices.getUserMedia({video:{width:640,height:480},audio:false});
+    video.srcObject=st;await video.play();
+  }catch(e){say('無法開啟鏡頭：請允許瀏覽器使用攝影機。<br>（需要用 Chrome 開啟這個檔案）');return}
+  detector=new Hands({locateFile:f=>'https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/'+f});
+  detector.setOptions({maxNumHands:4,modelComplexity:0,minDetectionConfidence:.6,minTrackingConfidence:.5});
+  detector.onResults(onHands);
+  camCv.style.display='block';camOn=true;$('btnCam').textContent='鏡頭已開啟';say('鏡頭開好了！把手舉起來試試看',1800);
+  camLoop();
+};
+async function camLoop(){
+  if(!busy&&video.readyState>=2){busy=true;try{await detector.send({image:video})}catch(e){}busy=false}
+  requestAnimationFrame(camLoop);
+}
+function onHands(r){
+  camCx.drawImage(r.image,0,0,camCv.width,camCv.height);
+  const L=r.multiHandLandmarks||[];
+  // 依畫面左右排序，讓顏色比較穩定（鏡像後左右）
+  const hs=L.map(l=>({l,x:l[9].x})).sort((a,b)=>b.x-a.x);
+  handsN=hs.length;
+  handsY=hs.map((h,i)=>{const y=h.l[9].y;const v=Math.max(0,Math.min(1,(0.85-y)/0.7));const p=prevY[i]??v;return prevY[i]=p+(v-p)*.5});
+  hs.forEach((h,i)=>{
+    camCx.strokeStyle='#8fd6ff';camCx.lineWidth=3;
+    for(const [a,b] of (window.HAND_CONNECTIONS||[])){camCx.beginPath();camCx.moveTo(h.l[a].x*320,h.l[a].y*240);camCx.lineTo(h.l[b].x*320,h.l[b].y*240);camCx.stroke()}
+    camCx.fillStyle=COLORS[i];camCx.beginPath();camCx.arc(h.l[9].x*320,h.l[9].y*240,9,0,7);camCx.fill();
+  });
+}
+
+// ---------- 目標音高（沿著旋律線內插） ----------
+function targetAt(beat){
+  if(beat<0||beat>total)return null;
+  let i=notes.findIndex(n=>n.beat>beat);
+  if(i===-1)return norm(notes[notes.length-1].m);
+  if(i===0)return norm(notes[0].m);
+  const a=notes[i-1],b=notes[i];
+  if(a.idx!==b.idx&&b.beat-a.beat>2)return norm(a.m);
+  const t=(beat-a.beat)/(b.beat-a.beat),e=t*t*(3-2*t);
+  return norm(a.m)+(norm(b.m)-norm(a.m))*e;
+}
+
+// ---------- 繪圖 ----------
+let hitF=0,allF=0,lastBeat=-99;
+function fish(x,y,k,alpha){
+  const r=15*k;cx.save();cx.globalAlpha=alpha;cx.translate(x,y);
+  cx.fillStyle='#5fb3cf';cx.strokeStyle='#cfeaf3';cx.lineWidth=2;
+  cx.beginPath();cx.moveTo(-r*.8,0);cx.lineTo(-r*1.6,-r*.55);cx.lineTo(-r*1.6,r*.55);cx.closePath();cx.fill();cx.stroke();
+  cx.beginPath();cx.ellipse(0,0,r,r*.58,0,0,7);cx.fill();cx.stroke();
+  cx.fillStyle='#06263d';cx.beginPath();cx.arc(r*.5,-r*.12,Math.max(2,r*.1),0,7);cx.fill();cx.restore();
+}
+function bubble(x,y,r,alpha){cx.save();cx.globalAlpha=alpha;cx.strokeStyle='#cfeaf3';cx.lineWidth=3;cx.fillStyle='rgba(143,214,255,.25)';cx.beginPath();cx.arc(x,y,r,0,7);cx.fill();cx.stroke();
+  cx.fillStyle='#fff';cx.beginPath();cx.arc(x-r*.35,y-r*.35,r*.22,0,7);cx.fill();cx.restore()}
+
+function draw(){
+  const bpm=Math.max(30,+$('bpm').value||72),off=+$('offset').value||0;
+  const t=now(),beat=(t-off)*bpm/60;
+  const isOn=playing();
+  cx.clearRect(0,0,W,H);
+  // 海水背景
+  const g=cx.createLinearGradient(0,0,0,H);g.addColorStop(0,'#0b3c5d');g.addColorStop(1,'#06263d');cx.fillStyle=g;cx.fillRect(0,0,W,H);
+  const top=H*.24,bot=H*.95,ph=W*.4,ppb=Math.max(70,W/16);
+  const Y=n=>bot-n*(bot-top);
+  const X=b=>ph+(b-beat)*ppb;
+  // 高低刻度
+  cx.fillStyle='rgba(207,234,243,.8)';cx.font='900 26px Noto Sans TC';cx.textAlign='left';
+  cx.fillText('高',14,top+6);cx.fillText('低',14,bot+6);
+  cx.strokeStyle='rgba(207,234,243,.12)';cx.lineWidth=1;
+  for(let k=0;k<=8;k++){const y=top+(bot-top)*k/8;cx.beginPath();cx.moveTo(40,y);cx.lineTo(W,y);cx.stroke()}
+  // 小節線與號碼
+  cx.textAlign='left';
+  seq.forEach((bar,i)=>{const x=X(i*4);if(x<-200||x>W+50)return;
+    cx.strokeStyle='rgba(207,234,243,.25)';cx.setLineDash([6,8]);cx.beginPath();cx.moveTo(x,top-40);cx.lineTo(x,bot+20);cx.stroke();cx.setLineDash([]);
+    cx.fillStyle=i===Math.floor(beat/4)?'#f4b942':'rgba(207,234,243,.7)';cx.font='700 22px Noto Sans TC';cx.fillText(bar,x+6,top-48)});
+  // 旋律線
+  cx.strokeStyle='rgba(143,214,255,.55)';cx.lineWidth=4;cx.beginPath();let first=true;
+  for(let b=Math.max(0,beat-ph/ppb);b<=Math.min(total,beat+(W-ph)/ppb);b+=.05){const n=targetAt(b);if(n==null)continue;const x=X(b),y=Y(n);first?cx.moveTo(x,y):cx.lineTo(x,y);first=false}
+  cx.stroke();
+  // 魚與泡泡
+  for(const n of notes){const x=X(n.beat+.15);if(x<-60||x>W+60)continue;const y=Y(norm(n.m));const a=n.beat+.15<beat?.35:1;
+    if(n.k==='b')bubble(x,y,14,a);else fish(x,y,n.s,a);
+    if(n.k==='t')for(let j=0;j<6;j++)bubble(x+30+j*18,y,8,a)}
+  // 學生的手：軌跡
+  if(isOn&&beat>=0&&beat<=total){for(let i=0;i<4;i++){const tr=trails[i];if(i<handsN)tr.push([beat,handsY[i]]);while(tr.length&&tr[0][0]<beat-ph/ppb)tr.shift()}}
+  trails.forEach((tr,i)=>{if(tr.length<2)return;cx.strokeStyle=COLORS[i];cx.globalAlpha=.8;cx.lineWidth=6;cx.lineCap='round';cx.beginPath();tr.forEach(([b,n],j)=>{const x=X(b),y=Y(n);j?cx.lineTo(x,y):cx.moveTo(x,y)});cx.stroke();cx.globalAlpha=1});
+  // 播放線
+  cx.strokeStyle='#f4b942';cx.lineWidth=4;cx.beginPath();cx.moveTo(ph,top-30);cx.lineTo(ph,bot+20);cx.stroke();
+  // 目標點與判定
+  const tg=targetAt(beat),tol=(+$('tol').value||14)/100;
+  let onTarget=0;
+  if(tg!=null){
+    const ty=Y(tg);
+    handsY.slice(0,handsN).forEach(h=>{if(Math.abs(h-tg)<=tol)onTarget++});
+    const ok=onTarget>0;
+    cx.fillStyle=ok?'rgba(126,224,161,.25)':'rgba(244,185,66,.18)';cx.fillRect(ph-26,ty-tol*(bot-top),52,2*tol*(bot-top));
+    cx.fillStyle=ok?'#7ee0a1':'#f4b942';cx.beginPath();cx.arc(ph,ty,14,0,7);cx.fill();
+    if(isOn&&beat!==lastBeat){allF++;if(ok)hitF++}
+  }
+  lastBeat=beat;
+  handsY.slice(0,handsN).forEach((h,i)=>{cx.fillStyle=COLORS[i];cx.strokeStyle='#06263d';cx.lineWidth=3;cx.beginPath();cx.arc(ph,Y(h),20,0,7);cx.fill();cx.stroke()});
+  // 提示：還沒開始
+  if(beat<0&&isOn){cx.fillStyle='#f4b942';cx.font='900 64px Noto Sans TC';cx.textAlign='center';cx.fillText(Math.ceil(-beat*60/bpm),ph,H*.5)}
+  // HUD
+  $('sBar').textContent=beat<0?'準備':beat>total?'完成':seq[Math.min(seq.length-1,Math.floor(beat/4))];
+  $('sHit').textContent=allF?Math.round(hitF/allF*100)+'%':'0%';
+  $('sHands').textContent=handsN;
+  $('btnPlay').textContent=isOn?'❚❚ 暫停':'▶ 開始';
+  requestAnimationFrame(draw);
+}
+resize();requestAnimationFrame(draw);
+if(location.protocol==='file:'){setSrc('ext');$('ytLoad').insertAdjacentHTML('afterend','<a class="ytOpen" style="color:#f4b942;align-self:center" target="_blank" rel="noopener" href="#">在新分頁開啟</a>');
+  const a=document.querySelector('.ytOpen');a.onclick=()=>{const id=ytId($('ytUrl').value.trim());if(id)a.href='https://www.youtube.com/watch?v='+id;setSrc('ext')};}
+}
+</script>
+</body>
+</html>
